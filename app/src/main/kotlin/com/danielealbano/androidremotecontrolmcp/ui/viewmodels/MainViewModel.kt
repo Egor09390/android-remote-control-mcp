@@ -443,10 +443,11 @@ class MainViewModel
          * device; it must never be put in source control or passed through the chat.
          * Write all settings before starting the service to avoid a tunnel race.
          */
-        fun activateNgrok(context: Context, newAuthtoken: String) {
+        fun activateNgrok(context: Context, newAuthtoken: String, newDomain: String? = null) {
             viewModelScope.launch(ioDispatcher) {
                 val token = newAuthtoken.trim()
                 if (token.isNotEmpty()) settingsRepository.updateNgrokAuthtoken(token)
+                if (newDomain != null) settingsRepository.updateNgrokDomain(newDomain.trim())
                 if (settingsRepository.getServerConfig().ngrokAuthtoken.isBlank()) return@launch
                 settingsRepository.updateTunnelProvider(TunnelProviderType.NGROK)
                 settingsRepository.updateTunnelEnabled(true)

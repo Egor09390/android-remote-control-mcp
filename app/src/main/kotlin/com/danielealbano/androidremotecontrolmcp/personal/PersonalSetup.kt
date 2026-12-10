@@ -113,38 +113,47 @@ class PersonalSetup @Inject constructor(
     /** Fixed personal profile once per installation. Existing account/token/client identities are preserved. */
     private suspend fun applyProfile() {
         val marker = File(context.noBackupFilesDir, "personal-profile-v1")
+        val ngrokMarker = File(context.noBackupFilesDir, "personal-profile-ngrok-v2")
         settings.ensureAuthModelMigrated()
-        if (marker.exists()) return
-        settings.updateBindingAddress(BindingAddress.LOCALHOST)
-        settings.updatePublicUrlOverride("")
-        settings.updateHttpsEnabled(false) // Only the loopback hop is HTTP; CloudPub supplies public HTTPS.
-        settings.updateTunnelProvider(TunnelProviderType.CLOUDPUB)
-        settings.updateTunnelEnabled(true)
-        settings.updateOauthEnabled(true)
-        settings.updateBearerTokenEnabled(true)
-        settings.updateAutoStartOnBoot(true)
-        settings.updateHideFromRecents(false)
-        settings.updateToolCallIndicatorEnabled(true)
-        settings.updateArtemisRootAdbEnabled(false)
-        settings.updateArtemisAdbPort(0)
-        settings.updateArtemisPairingPort(0)
-        settings.updateToolPermissionsConfig(ToolPermissionsConfig())
-        settings.updateEventChannelEnabled(false)
-        settings.updatePrivacyModeEnabled(false)
-        settings.updatePrivacyModeCardDismissed(true)
-        settings.updateAutoUpdateCheckEnabled(false) // Do not replace a personal build with an upstream release.
-        settings.setAvailableUpdate(null)
-        settings.updateFileSizeLimit(100)
-        settings.updateDownloadTimeout(120)
-        settings.updateAllowHttpDownloads(false)
-        settings.updateAllowUnverifiedHttpsCerts(false)
-        settings.updateBlockLocalNetworkDownloads(true)
-        BuiltinStorageLocation.entries.forEach { location ->
-            settings.updateBuiltinLocationAllowWrite(location.locationId, true)
-            settings.updateBuiltinLocationAllowDelete(location.locationId, true)
+        if (!marker.exists()) {
+            settings.updateBindingAddress(BindingAddress.LOCALHOST)
+            settings.updatePublicUrlOverride("")
+            settings.updateHttpsEnabled(false) // Only the loopback hop is HTTP; ngrok supplies public HTTPS.
+            settings.updateTunnelProvider(TunnelProviderType.NGROK)
+            settings.updateTunnelEnabled(true)
+            settings.updateOauthEnabled(true)
+            settings.updateBearerTokenEnabled(true)
+            settings.updateAutoStartOnBoot(true)
+            settings.updateHideFromRecents(false)
+            settings.updateToolCallIndicatorEnabled(true)
+            settings.updateArtemisRootAdbEnabled(false)
+            settings.updateArtemisAdbPort(0)
+            settings.updateArtemisPairingPort(0)
+            settings.updateToolPermissionsConfig(ToolPermissionsConfig())
+            settings.updateEventChannelEnabled(false)
+            settings.updatePrivacyModeEnabled(false)
+            settings.updatePrivacyModeCardDismissed(true)
+            settings.updateAutoUpdateCheckEnabled(false) // Do not replace a personal build with an upstream release.
+            settings.setAvailableUpdate(null)
+            settings.updateFileSizeLimit(100)
+            settings.updateDownloadTimeout(120)
+            settings.updateAllowHttpDownloads(false)
+            settings.updateAllowUnverifiedHttpsCerts(false)
+            settings.updateBlockLocalNetworkDownloads(true)
+            BuiltinStorageLocation.entries.forEach { location ->
+                settings.updateBuiltinLocationAllowWrite(location.locationId, true)
+                settings.updateBuiltinLocationAllowDelete(location.locationId, true)
+            }
+            marker.parentFile?.mkdirs()
+            marker.writeText("1")
         }
-        marker.parentFile?.mkdirs()
-        marker.writeText("1")
+        if (!ngrokMarker.exists()) {
+            settings.updateHttpsEnabled(false) // Only the loopback hop is HTTP; ngrok supplies public HTTPS.
+            settings.updateTunnelProvider(TunnelProviderType.NGROK)
+            settings.updateTunnelEnabled(true)
+            ngrokMarker.parentFile?.mkdirs()
+            ngrokMarker.writeText("1")
+        }
     }
 
     fun refresh() {

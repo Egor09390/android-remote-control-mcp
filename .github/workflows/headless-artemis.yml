@@ -1,4 +1,4 @@
-name: Build S23 Control with screen history
+name: Build S23 Control with ngrok tunnel
 
 on:
   push:
@@ -10,14 +10,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: screen-history-preview
+  group: s23-ngrok-preview
   cancel-in-progress: true
 
 jobs:
   apk:
     if: github.ref == 'refs/heads/feature/client-controlled-artemis'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       RUNTIME_SHA: 43b2242540ce98e03f944ff72d045dab94f23ba6bde1f829d730e34f6a90cdb3
     steps:
@@ -38,23 +38,33 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Set up Rust for the JVM test dependency
+      - name: Set up Rust for Android and JVM tests
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Package CloudPub and build the ngrok JVM test dependency
+      - name: Cache ngrok native libraries
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/src/main/jniLibs/arm64-v8a/libngrok_java.so
+            app/src/main/jniLibs/x86_64/libngrok_java.so
+            vendor/ngrok-java/ngrok-java/target/ngrok-java-1.2.0-SNAPSHOT.jar
+            vendor/ngrok-java/ngrok-java-native/target/ngrok-java-native-classes.jar
+            vendor/ngrok-java/ngrok-java-native/target/ngrok-java-native-host.jar
+          key: s23-ngrok-native-v1-${{ hashFiles('.gitmodules', 'Makefile', 'vendor/ngrok-java/ngrok-java-native/Cargo.lock') }}
+      - name: Build ngrok Android and JVM native libraries
+        env:
+          JAVA_11_HOME: ${{ env.JAVA_HOME }}
+          JAVA_17_HOME: ${{ env.JAVA_HOME }}
         run: |
           set -euo pipefail
-          python scripts/package-cloudpub.py
-          export JAVA_11_HOME="$JAVA_HOME" JAVA_17_HOME="$JAVA_HOME"
-          cd vendor/ngrok-java
-          mvn compile -pl ngrok-java-native --also-make --global-toolchains toolchains.xml -q
-          mvn package -pl ngrok-java -DskipTests --global-toolchains toolchains.xml -q
-          (cd ngrok-java-native/target/classes && jar cf ../ngrok-java-native-classes.jar com/)
-          (cd ngrok-java-native && cargo build --release)
-          (cd ngrok-java-native/target/release && jar cf ../ngrok-java-native-host.jar libngrok_java.so)
-      - name: Test screen history, screen tools and personal permissions
+          if [ ! -f app/src/main/jniLibs/arm64-v8a/libngrok_java.so ] || [ ! -f vendor/ngrok-java/ngrok-java-native/target/ngrok-java-native-host.jar ]; then
+            make compile-ngrok-native
+          fi
+      - name: Test screen history, ngrok tunnel, and personal permissions
         run: >-
           ./gradlew --no-daemon :app:testFossDebugUnitTest -PPERSONAL_BUILD=true
           --tests '*McpToolRegistrationTest'
@@ -62,6 +72,7 @@ jobs:
           --tests '*ScreenIntrospectionIntegrationTest'
           --tests '*ScreenHistoryTest'
           --tests '*AccessibilityTreeParserTest'
+          --tests '*NgrokTunnelProviderTest'
           --tests '*PersonalSetupTest'
       - name: Sign the S23 preview APK
         env:
@@ -89,23 +100,25 @@ jobs:
           ./gradlew --no-daemon :app:assembleFossRelease \
             -PPERSONAL_BUILD=true -PARTEMIS_RUNTIME_SHA256="$RUNTIME_SHA"
           mkdir -p dist
-          cp app/build/outputs/apk/foss/release/app-foss-release.apk dist/android-mcp-s23-history.apk
+          cp app/build/outputs/apk/foss/release/app-foss-release.apk dist/android-mcp-s23-ngrok.apk
           apksigner="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
-          "$apksigner" verify dist/android-mcp-s23-history.apk
+          "$apksigner" verify dist/android-mcp-s23-ngrok.apk
           python - <<'PY'
           import os
           import zipfile
-          with zipfile.ZipFile("dist/android-mcp-s23-history.apk") as apk:
-              assert "assets/artemis-supervise.sh" in apk.namelist()
-              assert "lib/arm64-v8a/libcloudpub.so" in apk.namelist()
-              dex = [apk.read(name) for name in apk.namelist() if name.endswith(".dex")]
+          with zipfile.ZipFile("dist/android-mcp-s23-ngrok.apk") as apk:
+              names = set(apk.namelist())
+              assert "assets/artemis-supervise.sh" in names
+              assert "lib/arm64-v8a/libngrok_java.so" in names
+              assert "lib/arm64-v8a/libcloudpub.so" not in names
+              dex = [apk.read(name) for name in names if name.endswith(".dex")]
               for expected in (b"get_screen_history", b"capture_screenshot", os.environ["RUNTIME_SHA"].encode()):
                   assert any(expected in part for part in dex), expected
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: s23-screen-history-apk
-          path: dist/android-mcp-s23-history.apk
+          name: s23-ngrok-apk
+          path: dist/android-mcp-s23-ngrok.apk
           compression-level: 0
           if-no-files-found: error
 
@@ -117,7 +130,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: s23-screen-history-apk
+          name: s23-ngrok-apk
           path: dist
       - name: Publish the S23 APK
         env:
@@ -125,14 +138,17 @@ jobs:
         run: |
           set -euo pipefail
           cat > notes.md <<'EOF'
-          `android_get_screen_history` показывает смену окон за последние 60 секунд.
-          `include_nodes=true` добавляет сохранённые деревья, когда Android успел их отдать.
-          Разрешение на показ уведомлений в шторке не требуется для работы MCP.
+          S23 Control переведён с CloudPub на встроенный туннель **ngrok** (`libngrok_java.so`, arm64-v8a).
 
-          S23 Control History устанавливается рядом с предыдущей сборкой. Подключите
-          CloudPub в новом приложении и используйте выданный адрес MCP.
+          В настройках (шестерёнка) укажи токен ngrok (и при желании статический домен `*.ngrok-free.app`) и нажми «Сохранить и подключить».
           EOF
-          gh release create screen-history-preview dist/android-mcp-s23-history.apk \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "S23 Control — Screen History Preview" \
-            --prerelease --latest=false --notes-file notes.md
+          if gh release view ngrok-tunnel-preview --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload ngrok-tunnel-preview dist/android-mcp-s23-ngrok.apk --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit ngrok-tunnel-preview --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "S23 Control — ngrok Tunnel Preview" --notes-file notes.md
+          else
+            gh release create ngrok-tunnel-preview dist/android-mcp-s23-ngrok.apk \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "S23 Control — ngrok Tunnel Preview" \
+              --prerelease --latest=false --notes-file notes.md
+          fi

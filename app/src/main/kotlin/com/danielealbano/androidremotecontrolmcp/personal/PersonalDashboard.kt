@@ -99,6 +99,7 @@ private fun PersonalControlPanel(
     val scope = rememberCoroutineScope()
     var showSettings by remember { mutableStateOf(false) }
     var token by remember { mutableStateOf("") }
+    var domain by remember(config.ngrokDomain) { mutableStateOf(config.ngrokDomain) }
     var autoStarted by rememberSaveable { mutableStateOf(false) }
     var copied by remember { mutableStateOf(false) }
     val screenReady = state.items.firstOrNull { it.id == "accessibility" }?.granted == true
@@ -109,8 +110,8 @@ private fun PersonalControlPanel(
     LaunchedEffect(Unit) {
         while (true) { delay(3_000); setup.refresh() }
     }
-    LaunchedEffect(screenReady, config.cloudpubToken, state.busy) {
-        if (!autoStarted && screenReady && !state.busy && config.cloudpubToken.isNotBlank()) {
+    LaunchedEffect(screenReady, config.ngrokAuthtoken, state.busy) {
+        if (!autoStarted && screenReady && !state.busy && config.ngrokAuthtoken.isNotBlank()) {
             autoStarted = true
             if (server is ServerStatus.Stopped) model.startServer(context)
         }
@@ -138,7 +139,7 @@ private fun PersonalControlPanel(
                     Text(
                         when {
                             url != null -> "Подключено"
-                            tunnel is TunnelStatus.Connecting -> "Соединяюсь с CloudPub"
+                            tunnel is TunnelStatus.Connecting -> "Соединяюсь с ngrok"
                             running -> "MCP работает"
                             busy -> "Подготовка"
                             else -> "Готов к работе"
@@ -146,7 +147,7 @@ private fun PersonalControlPanel(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Spacer(Modifier.weight(1f))
-                    Text("CloudPub", color = Accent, style = MaterialTheme.typography.labelSmall)
+                    Text("ngrok", color = Accent, style = MaterialTheme.typography.labelSmall)
                 }
                 if (url != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -160,7 +161,7 @@ private fun PersonalControlPanel(
                 Button(
                     onClick = {
                         if (running) { autoStarted = true; model.stopServer(context) }
-                        else if (config.cloudpubToken.isBlank()) showSettings = true
+                        else if (config.ngrokAuthtoken.isBlank()) showSettings = true
                         else { autoStarted = true; model.startServer(context) }
                     },
                     enabled = !busy && (running || screenReady),
@@ -170,7 +171,7 @@ private fun PersonalControlPanel(
                 ) {
                     Icon(if (running) Icons.Default.Stop else Icons.Default.PlayArrow, null)
                     Spacer(Modifier.width(8.dp))
-                    Text(if (running) "Остановить" else if (config.cloudpubToken.isBlank()) "Подключить CloudPub" else "Включить", fontWeight = FontWeight.SemiBold)
+                    Text(if (running) "Остановить" else if (config.ngrokAuthtoken.isBlank()) "Подключить ngrok" else "Включить", fontWeight = FontWeight.SemiBold)
                 }
                 val error = (server as? ServerStatus.Error)?.message ?: (tunnel as? TunnelStatus.Error)?.message ?: state.message
                 if (error != null) Text(error, color = Failure, style = MaterialTheme.typography.bodySmall)
@@ -194,9 +195,12 @@ private fun PersonalControlPanel(
         ModalBottomSheet(onDismissRequest = { showSettings = false }, containerColor = CardSurface) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text("Настройки", style = MaterialTheme.typography.titleLarge)
-                OutlinedTextField(token, { token = it.trim() }, label = { Text("Токен CloudPub") },
-                    placeholder = { Text(if (config.cloudpubToken.isNotBlank()) "Сохранён" else "Из личного кабинета CloudPub") },
+                OutlinedTextField(token, { token = it.trim() }, label = { Text("Токен ngrok") },
+                    placeholder = { Text(if (config.ngrokAuthtoken.isNotBlank()) "Сохранён" else "Из личного кабинета ngrok") },
                     visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !running && !busy)
+                OutlinedTextField(domain, { domain = it.trim() }, label = { Text("Домен ngrok (необязательно)") },
+                    placeholder = { Text("example.ngrok-free.app") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(), enabled = !running && !busy)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Запуск после перезагрузки", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                     Switch(config.autoStartOnBoot, model::updateAutoStartOnBoot)
@@ -221,11 +225,11 @@ private fun PersonalControlPanel(
                 Text(if (state.backupReady) "✓ Настройки сохранены для переустановки" else "✕ Резервная копия ещё не создана",
                     color = if (state.backupReady) Success else Failure, style = MaterialTheme.typography.bodySmall)
                 Button(onClick = {
-                    model.activateCloudpub(context, token)
+                    model.activateNgrok(context, token, domain)
                     token = ""
                     autoStarted = true
                     showSettings = false
-                }, enabled = !running && !busy && (token.isNotBlank() || config.cloudpubToken.isNotBlank()), modifier = Modifier.fillMaxWidth()) { Text("Сохранить и подключить") }
+                }, enabled = !running && !busy && (token.isNotBlank() || config.ngrokAuthtoken.isNotBlank()), modifier = Modifier.fillMaxWidth()) { Text("Сохранить и подключить") }
                 if (HeadlessArtemis.available) {
                     if (artemisStatus in setOf(ArtemisStatus.RootRequired, ArtemisStatus.RuntimeError, ArtemisStatus.NetworkError, ArtemisStatus.AdbError)) {
                         FilledTonalButton(onClick = artemis::retry) { Text("Повторить запуск ARTEMIS") }

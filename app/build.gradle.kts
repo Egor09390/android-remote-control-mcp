@@ -324,7 +324,7 @@ android {
             useLegacyPackaging = true
             if (personalBuild) {
                 excludes += "**/libcloudflared.so"
-                excludes += "**/libngrok_java.so"
+                excludes += "**/libcloudpub.so"
             }
         }
     }
